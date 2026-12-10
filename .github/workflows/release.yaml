@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - release
+      - forever
 
 jobs:
   release:
