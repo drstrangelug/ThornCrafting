@@ -26,7 +26,8 @@ _(Link to your CurseForge page goes here once published)_
 1. Download the latest release `.zip` from the Releases tab.
 2. Extract the folder.
 3. Place the `ThornCraft` folder into your World of Warcraft directory:
-   `World of Warcraft\_retail_\Interface\AddOns\`
+   - Vanilla/1.12-compatible clients (including World of Warcraft Forever): `World of Warcraft\Interface\AddOns\`
+   - Retail: `World of Warcraft\_retail_\Interface\AddOns\`
 4. Boot up the game and ensure "Load Out of Date Addons" is checked if a new patch recently dropped.
 
 ## ⚙️ Usage & Commands

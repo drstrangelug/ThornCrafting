@@ -9,13 +9,25 @@ function ns.ScanProfessions()
     -- DO NOT WIPE THE CACHE! Initialize it if it doesn't exist, but keep existing data.
     playerData.KnownProfessions = playerData.KnownProfessions or {}
     
-    local prof1, prof2, archaeology, fishing, cooking, firstAid = GetProfessions()
-    local knownIndices = {prof1, prof2, fishing, cooking, firstAid} 
-    
-    for _, index in pairs(knownIndices) do
-        local name, _, baseSkillLevel, _, _, _, skillLine = GetProfessionInfo(index)
-        
-        if skillLine then
+    local function saveBaseProfession(baseID, level, name)
+        if not baseID or not level or level <= 0 then return end
+        playerData.KnownProfessions[baseID] = playerData.KnownProfessions[baseID] or {}
+        playerData.KnownProfessions[baseID][ns.Constants.EXPANSION.VANILLA] = {
+            skillLineId = baseID,
+            level = level,
+            maxLevel = level
+        }
+        ns.DebugPrint("Cached: " .. name .. " | Skill: " .. level)
+    end
+
+    if GetProfessions and GetProfessionInfo then
+        local prof1, prof2, archaeology, fishing, cooking, firstAid = GetProfessions()
+        local knownIndices = {prof1, prof2, archaeology, fishing, cooking, firstAid}
+
+        for _, index in pairs(knownIndices) do
+            if index then
+                local name, _, baseSkillLevel, _, _, _, skillLine = GetProfessionInfo(index)
+                if skillLine then
             local baseID = skillLine
             playerData.KnownProfessions[baseID] = playerData.KnownProfessions[baseID] or {}
             
@@ -23,7 +35,7 @@ function ns.ScanProfessions()
             
             if expansionMap then
                 for expKey, specificSkillID in pairs(expansionMap) do
-                    local info = C_TradeSkillUI.GetProfessionInfoBySkillLineID(specificSkillID)
+                    local info = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID(specificSkillID)
                     
                     -- ONLY overwrite the cache if the API gives us a real, loaded number
                     if info and info.skillLevel and info.skillLevel > 0 then
@@ -54,6 +66,34 @@ function ns.ScanProfessions()
                      level = baseSkillLevel,
                      maxLevel = 0
                  }
+            end
+                end
+            end
+        end
+    elseif GetNumSkillLines and GetSkillLineInfo then
+        local nameToBaseID = {
+            ["Alchemy"] = 171,
+            ["Blacksmithing"] = 164,
+            ["Enchanting"] = 333,
+            ["Engineering"] = 202,
+            ["Leatherworking"] = 165,
+            ["Tailoring"] = 197,
+            ["Mining"] = 186,
+            ["Herbalism"] = 182,
+            ["Skinning"] = 393,
+            ["Cooking"] = 185,
+            ["First Aid"] = 129,
+            ["Fishing"] = 356,
+        }
+
+        for i = 1, GetNumSkillLines() do
+            local name, header, expanded, rank, numTempPoints, modifier, maxRank = GetSkillLineInfo(i)
+            if not header and nameToBaseID[name] then
+                saveBaseProfession(nameToBaseID[name], rank, name)
+                if maxRank then
+                    local data = playerData.KnownProfessions[nameToBaseID[name]][1]
+                    data.maxLevel = maxRank
+                end
             end
         end
     end
@@ -106,9 +146,13 @@ function ns.GetValidRecipesForCharacter(recipes, charKey)
                 
                 -- Verify learned status for the active character
                 if isCurrentPlayer and recipeData.id then
-                    local info = C_TradeSkillUI.GetRecipeInfo(recipeData.id)
-                    if info and info.learned then
-                        isLearned = true
+                    if C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo then
+                        local info = C_TradeSkillUI.GetRecipeInfo(recipeData.id)
+                        if info and info.learned then
+                            isLearned = true
+                        end
+                    elseif ns.LegacyKnownRecipeNames and recipeData.name then
+                        isLearned = ns.LegacyKnownRecipeNames[recipeData.name] == true
                     end
                 end
 

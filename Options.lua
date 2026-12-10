@@ -1,6 +1,14 @@
 -- Options.lua
 local ADDON_NAME, ns = ...
 
+local function SetTextureColor(texture, r, g, b)
+    if texture.SetColorTexture then
+        texture:SetColorTexture(r, g, b)
+    else
+        texture:SetTexture(r, g, b)
+    end
+end
+
 -- ==========================================
 -- Helper Functions
 -- ==========================================
@@ -12,7 +20,7 @@ local function CreateColorButton(parent, labelText, x, y, colorKey)
     local tex = btn:CreateTexture(nil, "OVERLAY")
     tex:SetAllPoints()
     local c = ThornCraftOptions.colors[colorKey]
-    tex:SetColorTexture(c.r, c.g, c.b)
+    SetTextureColor(tex, c.r, c.g, c.b)
     
     local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     text:SetPoint("LEFT", btn, "RIGHT", 6, 0)
@@ -26,19 +34,41 @@ local function CreateColorButton(parent, labelText, x, y, colorKey)
             ThornCraftOptions.colors[colorKey].r = nr
             ThornCraftOptions.colors[colorKey].g = ng
             ThornCraftOptions.colors[colorKey].b = nb
-            tex:SetColorTexture(nr, ng, nb)
+            SetTextureColor(tex, nr, ng, nb)
         end
         
-        ColorPickerFrame:SetupColorPickerAndShow({
-            r = currentR, g = currentG, b = currentB,
-            swatchFunc = OnColorChanged,
-            cancelFunc = function(previousValues)
-                ThornCraftOptions.colors[colorKey].r = previousValues.r
-                ThornCraftOptions.colors[colorKey].g = previousValues.g
-                ThornCraftOptions.colors[colorKey].b = previousValues.b
-                tex:SetColorTexture(previousValues.r, previousValues.g, previousValues.b)
-            end,
-        })
+        if ColorPickerFrame.SetupColorPickerAndShow then
+            ColorPickerFrame:SetupColorPickerAndShow({
+                r = currentR, g = currentG, b = currentB,
+                swatchFunc = OnColorChanged,
+                cancelFunc = function(previousValues)
+                    ThornCraftOptions.colors[colorKey].r = previousValues.r
+                    ThornCraftOptions.colors[colorKey].g = previousValues.g
+                    ThornCraftOptions.colors[colorKey].b = previousValues.b
+                    SetTextureColor(tex, previousValues.r, previousValues.g, previousValues.b)
+                end,
+            })
+        else
+            ColorPickerFrame:SetColorRGB(currentR, currentG, currentB)
+            ColorPickerFrame.hasOpacity = false
+            ColorPickerFrame.func = function()
+                local r, g, b = ColorPickerFrame:GetColorRGB()
+                ThornCraftOptions.colors[colorKey].r = r
+                ThornCraftOptions.colors[colorKey].g = g
+                ThornCraftOptions.colors[colorKey].b = b
+                tex:SetTexture(r, g, b)
+            end
+            ColorPickerFrame.cancelFunc = function(previousValues)
+                local r = previousValues and previousValues.r or currentR
+                local g = previousValues and previousValues.g or currentG
+                local b = previousValues and previousValues.b or currentB
+                ThornCraftOptions.colors[colorKey].r = r
+                ThornCraftOptions.colors[colorKey].g = g
+                ThornCraftOptions.colors[colorKey].b = b
+                tex:SetTexture(r, g, b)
+            end
+            ShowUIPanel(ColorPickerFrame)
+        end
     end)
     return btn
 end
@@ -91,7 +121,13 @@ local function BuildGeneralPanel(parentCategory)
     CreateColorButton(panel, "Sell", 410, -108, "sell")
 
     -- MISSING LINE RESTORED HERE:
-    Settings.RegisterCanvasLayoutSubcategory(parentCategory, panel, "General")
+    if Settings and Settings.RegisterCanvasLayoutSubcategory then
+        Settings.RegisterCanvasLayoutSubcategory(parentCategory, panel, "General")
+    elseif InterfaceOptions_AddCategory then
+        panel.name = "General"
+        panel.parent = "ThornCraft"
+        InterfaceOptions_AddCategory(panel)
+    end
 end
 
 -- ==========================================
@@ -160,7 +196,13 @@ local function BuildProfessionsPanel(parentCategory)
     scrollChild:SetHeight(math.abs(yOffset) + 20)
 
     -- Register as a subcategory of the main ThornCraft node
-    Settings.RegisterCanvasLayoutSubcategory(parentCategory, panel, "Professions")
+    if Settings and Settings.RegisterCanvasLayoutSubcategory then
+        Settings.RegisterCanvasLayoutSubcategory(parentCategory, panel, "Professions")
+    elseif InterfaceOptions_AddCategory then
+        panel.name = "Professions"
+        panel.parent = "ThornCraft"
+        InterfaceOptions_AddCategory(panel)
+    end
 end
 
 -- ==========================================
@@ -184,8 +226,13 @@ local function BuildOptionsMenu()
     instructions:SetText("Please select a category from the menu on the left to configure ThornCraft.")
 
     -- Register the main parent category with WoW
-    local category = Settings.RegisterCanvasLayoutCategory(mainPanel, "ThornCraft")
-    Settings.RegisterAddOnCategory(category)
+    if Settings and Settings.RegisterCanvasLayoutCategory then
+        local category = Settings.RegisterCanvasLayoutCategory(mainPanel, "ThornCraft")
+        Settings.RegisterAddOnCategory(category)
+    elseif InterfaceOptions_AddCategory then
+        mainPanel.name = "ThornCraft"
+        InterfaceOptions_AddCategory(mainPanel)
+    end
 
     -- Build and attach the children to the parent category
     BuildGeneralPanel(category)
@@ -222,15 +269,27 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     -- STEP 2: Player enters the world. Character data is now safe to read!
     elseif event == "PLAYER_LOGIN" then
         local activeProfIDs = {}
-        
-        -- By wrapping the function in {} and using pairs, it perfectly 
-        -- captures all professions, even if there are empty slots between them!
-        local profs = { GetProfessions() } 
 
-        for _, profIndex in pairs(profs) do
-            local _, _, _, _, _, _, skillLine = GetProfessionInfo(profIndex)
-            if skillLine then 
-                activeProfIDs[skillLine] = true 
+        if GetProfessions and GetProfessionInfo then
+            local profs = { GetProfessions() }
+            for _, profIndex in pairs(profs) do
+                local _, _, _, _, _, _, skillLine = GetProfessionInfo(profIndex)
+                if skillLine then
+                    activeProfIDs[skillLine] = true
+                end
+            end
+        elseif GetNumSkillLines and GetSkillLineInfo then
+            local nameToBaseID = {
+                ["Alchemy"] = 171, ["Blacksmithing"] = 164, ["Enchanting"] = 333,
+                ["Engineering"] = 202, ["Leatherworking"] = 165, ["Tailoring"] = 197,
+                ["Mining"] = 186, ["Herbalism"] = 182, ["Skinning"] = 393,
+                ["Cooking"] = 185, ["First Aid"] = 129, ["Fishing"] = 356,
+            }
+            for i = 1, GetNumSkillLines() do
+                local name, header = GetSkillLineInfo(i)
+                if not header and nameToBaseID[name] then
+                    activeProfIDs[nameToBaseID[name]] = true
+                end
             end
         end
 

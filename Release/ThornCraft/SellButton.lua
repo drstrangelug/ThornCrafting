@@ -66,9 +66,14 @@ local function GetTrivialReagents()
     local itemsToSell = {}
 
     for bag = 0, NUM_BAG_SLOTS do
-        local numSlots = C_Container.GetContainerNumSlots(bag)
+        local numSlots = C_Container and C_Container.GetContainerNumSlots(bag)
+            or GetContainerNumSlots(bag)
         for slot = 1, numSlots do
-            local itemID = C_Container.GetContainerItemID(bag, slot)
+            local itemID = C_Container and C_Container.GetContainerItemID(bag, slot)
+            if not itemID then
+                local itemLink = GetContainerItemLink(bag, slot)
+                if itemLink then itemID = tonumber(itemLink:match("item:(%d+)")) end
+            end
             
             if itemID then
                 local recipes = ns.ReagentToRecipeMap[itemID]
@@ -90,11 +95,23 @@ local function GetTrivialReagents()
                         
                         -- If the player has the profession, and ALL recipes for this item are grey:
                         if allTrivial then
-                            local _, _, _, _, _, _, _, _, _, _, itemSellPrice = C_Item.GetItemInfo(itemID)
+                            local itemSellPrice
+                            if C_Item and C_Item.GetItemInfo then
+                                local _, _, _, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
+                                itemSellPrice = sellPrice
+                            else
+                                itemSellPrice = select(11, GetItemInfo(itemID))
+                            end
                             
                             if itemSellPrice and itemSellPrice > 0 then
-                                local stackInfo = C_Container.GetContainerItemInfo(bag, slot)
-                                local stackCount = stackInfo and stackInfo.stackCount or 1
+                                local stackCount = 1
+                                if C_Container and C_Container.GetContainerItemInfo then
+                                    local stackInfo = C_Container.GetContainerItemInfo(bag, slot)
+                                    stackCount = stackInfo and stackInfo.stackCount or 1
+                                else
+                                    local _, count = GetContainerItemInfo(bag, slot)
+                                    stackCount = count or 1
+                                end
                                 
                                 table.insert(itemsToSell, {
                                     bag = bag,
@@ -132,14 +149,21 @@ sellButton:SetScript("OnClick", function()
     -- Process the list
     for _, item in ipairs(trivialItems) do
         -- Physically click the item in the bag to sell it
-        C_Container.UseContainerItem(item.bag, item.slot) 
+        if C_Container and C_Container.UseContainerItem then
+            C_Container.UseContainerItem(item.bag, item.slot)
+        else
+            UseContainerItem(item.bag, item.slot)
+        end
         
         totalEarned = totalEarned + (item.price * item.count)
         itemsSold = itemsSold + 1
     end
     
     -- Print the summary
-    print("|cFF00FFFF[ThornCraft]|r Sold " .. itemsSold .. " stack(s) of outleveled reagents for " .. C_CurrencyInfo.GetCoinTextureString(totalEarned) .. ".")
+    local earnedText = GetCoinTextureString and GetCoinTextureString(totalEarned)
+        or (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString and C_CurrencyInfo.GetCoinTextureString(totalEarned))
+        or tostring(totalEarned) .. " copper"
+    print("|cFF00FFFF[ThornCraft]|r Sold " .. itemsSold .. " stack(s) of outleveled reagents for " .. earnedText .. ".")
 end)
 
 -- ==========================================

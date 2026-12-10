@@ -18,7 +18,12 @@ SlashCmdList["THORNCRAFT"] = function(msg)
     -- Add this to your SlashCmdList block!
     elseif command == "mine" then
         print("|cFF00FFFF[ThornCraft]|r Mining Profession IDs from game database...")
-        
+
+        if not C_TradeSkillUI then
+            print("|cFF00FFFF[ThornCraft]|r Profession data mining is unavailable on this WoW client.")
+            return
+        end
+
         -- We need a global table to save this so it writes to your SavedVariables file on logout!
         ThornCraft_DataDump = {} 
         
@@ -145,6 +150,7 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD") 
 eventFrame:RegisterEvent("SKILL_LINES_CHANGED")   
 eventFrame:RegisterEvent("TRADE_SKILL_SHOW")
+eventFrame:RegisterEvent("TRADE_SKILL_UPDATE")
 
 -- Define what happens when the frame "hears" an event
 eventFrame:SetScript("OnEvent", function(self, event, ...)
@@ -155,7 +161,14 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         -- We usually want the initial login scan to happen immediately
         ns.ScanProfessions()
         
-    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_SHOW" then
+    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+        if GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then
+            ns.LegacyKnownRecipeNames = ns.LegacyKnownRecipeNames or {}
+            for i = 1, GetNumTradeSkills() do
+                local name = GetTradeSkillInfo(i)
+                if name then ns.LegacyKnownRecipeNames[name] = true end
+            end
+        end
         -- 2. Check if THIS character's data is initialized, not the global cache
         if playerData and playerData.Initialized then
             
@@ -167,10 +180,14 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
             
             -- Start a fresh 0.5 second timer. 
             -- If the game stops spamming events, this will finally reach 0 and run the scan.
-            scanTimer = C_Timer.NewTimer(0.5, function()
+            if C_Timer and C_Timer.NewTimer then
+                scanTimer = C_Timer.NewTimer(0.5, function()
+                    ns.ScanProfessions()
+                    ns.DebugPrint("ThornCraft: Event spam settled. Recalculating skills.")
+                end)
+            else
                 ns.ScanProfessions()
-                ns.DebugPrint("ThornCraft: Event spam settled. Recalculating skills.")
-            end)
+            end
             
         end
     end
@@ -178,4 +195,14 @@ end)
 
 if TooltipDataProcessor then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnTooltipSetItem)
+else
+    GameTooltip:HookScript("OnTooltipSetItem", function(self)
+        local _, itemLink = self:GetItem()
+        if itemLink then
+            local itemID = tonumber(itemLink:match("item:(%d+)"))
+            if itemID then
+                OnTooltipSetItem(self, { id = itemID })
+            end
+        end
+    end)
 end
