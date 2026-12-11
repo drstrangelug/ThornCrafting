@@ -143,12 +143,20 @@ local function OnTooltipSetItem(tooltip, data)
         return
     end
 
+    local recipesToPrint = {}
+    for _, item in ipairs(validRecipesToPrint) do
+        if not (ThornCraftOptions.hideUnlearnedRecipes and not item.isLearned) then
+            recipesToPrint[#recipesToPrint + 1] = item
+        end
+    end
+    if #recipesToPrint == 0 then return end
+
     tooltip:AddLine(" ")
     tooltip:AddLine("Used In:", 1, 1, 1)
 
     local allTrivial = true
 
-    for _, item in ipairs(validRecipesToPrint) do
+    for _, item in ipairs(recipesToPrint) do
         local r, g, b = GetRecipeColor(item.isKnownProf, item.isLearned)
 
         if item.isTrivial then

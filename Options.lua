@@ -104,21 +104,41 @@ local function BuildGeneralPanel(parentCategory)
 
     cbUnlearnedText:SetScript("OnClick", function(self) ThornCraftOptions.showUnlearnedText = self:GetChecked() end)
 
+    local cbHideUnlearned = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    cbHideUnlearned:SetPoint("TOPLEFT", 20, -105)
+    cbHideUnlearned:SetChecked(ThornCraftOptions.hideUnlearnedRecipes)
+
+    local cbHideUnlearnedLabel = cbHideUnlearned:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    cbHideUnlearnedLabel:SetPoint("LEFT", cbHideUnlearned, "RIGHT", 4, 1)
+    cbHideUnlearnedLabel:SetText("Hide unlearned recipes")
+
+    cbHideUnlearned:SetScript("OnClick", function(self)
+        ThornCraftOptions.hideUnlearnedRecipes = self:GetChecked()
+    end)
+    cbHideUnlearned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Only show recipes learned by this character on item tooltips.")
+        GameTooltip:Show()
+    end)
+    cbHideUnlearned:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
     -- COLORS
     local colorLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    colorLabel:SetPoint("TOPLEFT", 20, -110) 
+    colorLabel:SetPoint("TOPLEFT", 20, -145)
     colorLabel:SetText("Tooltip Colors:")
     
-    CreateColorButton(panel, "Learned", 120, -108, "learned")
-    CreateColorButton(panel, "Unlearned", 210, -108, "unlearned")
-    CreateColorButton(panel, "Untrained", 310, -108, "untrained")
+    CreateColorButton(panel, "Learned", 120, -143, "learned")
+    CreateColorButton(panel, "Unlearned", 210, -143, "unlearned")
+    CreateColorButton(panel, "Untrained", 310, -143, "untrained")
     
     -- Failsafe for the new color
     ThornCraftOptions = ThornCraftOptions or {}
     ThornCraftOptions.colors = ThornCraftOptions.colors or {}
     ThornCraftOptions.colors.sell = ThornCraftOptions.colors.sell or { r = 1.0, g = 0.82, b = 0.0 }
     
-    CreateColorButton(panel, "Sell", 410, -108, "sell")
+    CreateColorButton(panel, "Sell", 410, -143, "sell")
 
     -- MISSING LINE RESTORED HERE:
     if Settings and Settings.RegisterCanvasLayoutSubcategory then
@@ -266,6 +286,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
 
         if ThornCraftOptions.showDebug == nil then ThornCraftOptions.showDebug = false end
         if ThornCraftOptions.showUnlearnedText == nil then ThornCraftOptions.showUnlearnedText = true end
+        if ThornCraftOptions.hideUnlearnedRecipes == nil then ThornCraftOptions.hideUnlearnedRecipes = false end
 
     -- STEP 2: Player enters the world. Character data is now safe to read!
     elseif event == "PLAYER_LOGIN" then
