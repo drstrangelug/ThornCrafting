@@ -1,4 +1,4 @@
-## Interface: 11200
+## Interface: 16001, 120007, 120000
 ## Title: ThornCraft
 ## Author: Paul Loveridge a.k.a. DrStrangeLug
 ## Version: 1.0.4

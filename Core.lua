@@ -88,59 +88,98 @@ end
 -- ==========================================
 -- Tooltip Logic
 -- ==========================================
+local function IsSecretValue(value)
+    return type(issecretvalue) == "function" and issecretvalue(value)
+end
+
+local function NormalizeItemID(value)
+    if IsSecretValue(value) then return nil end
+
+    if type(value) == "number" and value > 0 then
+        return value
+    elseif type(value) == "string" then
+        return tonumber(value:match("item:(%d+)"))
+    end
+end
+
+local function GetTooltipItemID(tooltip, data)
+    local itemID = data and NormalizeItemID(data.id)
+    if itemID then return itemID end
+
+    if TooltipUtil and TooltipUtil.GetDisplayedItem then
+        local displayedItem, itemLink = TooltipUtil.GetDisplayedItem(tooltip)
+        itemID = NormalizeItemID(displayedItem) or NormalizeItemID(itemLink)
+        if itemID then return itemID end
+    end
+
+    if tooltip and tooltip.GetItem then
+        local _, itemLink = tooltip:GetItem()
+        return NormalizeItemID(itemLink)
+    end
+end
+
 local function OnTooltipSetItem(tooltip, data)
-    if not data or not data.id then return end
-    
-    local itemID = data.id
+    local itemID = GetTooltipItemID(tooltip, data)
+    if not itemID then
+        ns.DebugPrint("Item tooltip did not provide a safe item ID.")
+        return
+    end
+
+    if type(ns.ReagentToRecipeMap) ~= "table" then
+        ns.DebugPrint("Reagent index is unavailable; cannot look up item " .. itemID .. ".")
+        return
+    end
+
     local recipes = ns.ReagentToRecipeMap[itemID]
+    if not recipes then
+        ns.DebugPrint("No recipe index entries for item " .. itemID .. ".")
+        return
+    end
 
-    if recipes then
-        -- 1. Grab ONLY the current player's valid recipes
-        local validRecipesToPrint = ns.GetCurrentPlayerRecipes(recipes)
+    ns.DebugPrint("Item " .. itemID .. " matched " .. #recipes .. " indexed recipes.")
+    local validRecipesToPrint = ns.GetCurrentPlayerRecipes(recipes)
+    if #validRecipesToPrint == 0 then
+        ns.DebugPrint("Item " .. itemID .. " has no displayable recipes after profession and learned filters.")
+        return
+    end
 
-        -- Print to screen
-        if #validRecipesToPrint > 0 then
-            tooltip:AddLine(" ")
-            tooltip:AddLine("Used In:", 1, 1, 1)
+    tooltip:AddLine(" ")
+    tooltip:AddLine("Used In:", 1, 1, 1)
 
-            -- Track if all recipes are gray/trivial for the current player
-            local allTrivial = true 
+    local allTrivial = true
 
-            for _, item in ipairs(validRecipesToPrint) do
-                -- Since the list only contains professions the player actually has, isKnown is true
-                local r, g, b = GetRecipeColor(true, item.isLearned)
-                
-                -- Override with Gray if the recipe is trivial
-                if item.isTrivial then
-                    r, g, b = 0.5, 0.5, 0.5
-                else
-                    -- If it grants the player a skill point, we should not tell them to sell it
-                    allTrivial = false 
-                end
-                
-                local status = ""
-                if not item.isLearned and ThornCraftOptions.showUnlearnedText then
-                    status = " (unlearned)"
-                end
-                
-                local profIcon = C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture(item.data.baseProf)
-                if not profIcon then profIcon = FallbackIcons[item.data.baseProf] end
+    for _, item in ipairs(validRecipesToPrint) do
+        local r, g, b = GetRecipeColor(item.isKnownProf, item.isLearned)
 
-                local prefix = profIcon and ("  |T" .. profIcon .. ":14:14:0:0:64:64:4:60:4:60|t ") or "  • "
-                
-                tooltip:AddLine(prefix .. item.data.name .. status, r, g, b)
-            end
-
-            -- Print the summary ONLY if everything in the list is gray/trivial
-            if allTrivial then
-                local sellColor = ThornCraftOptions.colors.sell or { r = 1, g = 0.82, b = 0 }
-                tooltip:AddLine("  |TInterface\\MoneyFrame\\UI-GoldIcon:14:14:0:0|t You can sell this", sellColor.r, sellColor.g, sellColor.b)
-            end
+        if item.isTrivial then
+            r, g, b = 0.5, 0.5, 0.5
+        else
+            allTrivial = false
         end
+
+        local status = ""
+        if not item.isLearned and ThornCraftOptions.showUnlearnedText then
+            status = " (unlearned)"
+        end
+
+        local getTradeSkillTexture = C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture
+        local profIcon = getTradeSkillTexture and getTradeSkillTexture(item.data.baseProf)
+        if not profIcon or IsSecretValue(profIcon) then
+            profIcon = FallbackIcons[item.data.baseProf]
+        end
+
+        local prefix = profIcon and ("  |T" .. profIcon .. ":14:14:0:0:64:64:4:60:4:60|t ") or "  • "
+        tooltip:AddLine(prefix .. item.data.name .. status, r, g, b)
+    end
+
+    if allTrivial then
+        local sellColor = ThornCraftOptions.colors.sell or { r = 1, g = 0.82, b = 0 }
+        tooltip:AddLine("  |TInterface\\MoneyFrame\\UI-GoldIcon:14:14:0:0|t You can sell this", sellColor.r, sellColor.g, sellColor.b)
     end
 end
 
 -- Create a local variable to hold our active timer
+local tooltipHookStatus
 local scanTimer = nil
 
 -- Create an invisible frame to listen for background game events
@@ -150,7 +189,14 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD") 
 eventFrame:RegisterEvent("SKILL_LINES_CHANGED")   
 eventFrame:RegisterEvent("TRADE_SKILL_SHOW")
-eventFrame:RegisterEvent("TRADE_SKILL_UPDATE")
+eventFrame:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
+local craftShowRegistrationError
+if ns.IsForeverClient then
+    local registered, err = pcall(eventFrame.RegisterEvent, eventFrame, "CRAFT_SHOW")
+    if not registered then
+        craftShowRegistrationError = err
+    end
+end
 
 -- Define what happens when the frame "hears" an event
 eventFrame:SetScript("OnEvent", function(self, event, ...)
@@ -158,16 +204,34 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
     local playerData = ns:InitPlayerCache()
 
     if event == "PLAYER_ENTERING_WORLD" then
+        local reagentCount = 0
+        if type(ns.ReagentToRecipeMap) == "table" then
+            for _ in pairs(ns.ReagentToRecipeMap) do
+                reagentCount = reagentCount + 1
+            end
+        end
+        ns.DebugPrint("Client interface " .. (ns.IsForeverClient and "16001/16000 (Forever)" or "non-Forever")
+            .. "; reagent index has " .. reagentCount .. " item entries.")
+        if craftShowRegistrationError then
+            ns.DebugPrint("Could not register CRAFT_SHOW: " .. tostring(craftShowRegistrationError))
+        end
+        ns.DebugPrint(tooltipHookStatus)
+
         -- We usually want the initial login scan to happen immediately
         ns.ScanProfessions()
         
-    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" or event == "CRAFT_SHOW" then
         if GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then
             ns.LegacyKnownRecipeNames = ns.LegacyKnownRecipeNames or {}
+            local recipeCount = 0
             for i = 1, GetNumTradeSkills() do
                 local name = GetTradeSkillInfo(i)
-                if name then ns.LegacyKnownRecipeNames[name] = true end
+                if name and not IsSecretValue(name) then
+                    ns.LegacyKnownRecipeNames[name] = true
+                    recipeCount = recipeCount + 1
+                end
             end
+            ns.DebugPrint("Scanned " .. recipeCount .. " legacy trade-skill recipe names.")
         end
         -- 2. Check if THIS character's data is initialized, not the global cache
         if playerData and playerData.Initialized then
@@ -193,16 +257,24 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
     end
 end)
 
-if TooltipDataProcessor then
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnTooltipSetItem)
-else
-    GameTooltip:HookScript("OnTooltipSetItem", function(self)
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
+    and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+    local registered, err = pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, OnTooltipSetItem)
+    if registered then
+        tooltipHookStatus = "Registered TooltipDataProcessor item post-call hook."
+    else
+        tooltipHookStatus = "TooltipDataProcessor item hook registration failed: " .. tostring(err)
+    end
+elseif GameTooltip and GameTooltip.HookScript then
+    local registered, err = pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetItem", function(self)
         local _, itemLink = self:GetItem()
-        if itemLink then
-            local itemID = tonumber(itemLink:match("item:(%d+)"))
-            if itemID then
-                OnTooltipSetItem(self, { id = itemID })
-            end
-        end
+        OnTooltipSetItem(self, { id = itemLink })
     end)
+    if registered then
+        tooltipHookStatus = "Registered legacy GameTooltip item hook."
+    else
+        tooltipHookStatus = "Legacy GameTooltip item hook registration failed: " .. tostring(err)
+    end
+else
+    tooltipHookStatus = "No supported item tooltip hook API is available."
 end

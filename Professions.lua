@@ -8,9 +8,34 @@ function ns.ScanProfessions()
     
     -- DO NOT WIPE THE CACHE! Initialize it if it doesn't exist, but keep existing data.
     playerData.KnownProfessions = playerData.KnownProfessions or {}
+
+    local remappedSkillLines = {}
+    for skillLineID, expansions in pairs(playerData.KnownProfessions) do
+        local baseID = ns.GetBaseProfessionID(skillLineID)
+        if baseID and baseID ~= skillLineID and type(expansions) == "table" then
+            local baseExpansions = playerData.KnownProfessions[baseID]
+            if type(baseExpansions) ~= "table" then
+                baseExpansions = {}
+                playerData.KnownProfessions[baseID] = baseExpansions
+            end
+            for expansionID, skillData in pairs(expansions) do
+                if baseExpansions[expansionID] == nil then
+                    baseExpansions[expansionID] = skillData
+                end
+            end
+            table.insert(remappedSkillLines, skillLineID)
+        end
+    end
+    for _, skillLineID in ipairs(remappedSkillLines) do
+        playerData.KnownProfessions[skillLineID] = nil
+    end
+    if #remappedSkillLines > 0 then
+        ns.DebugPrint("Remapped " .. #remappedSkillLines .. " cached profession skill lines to base IDs.")
+    end
     
     local function saveBaseProfession(baseID, level, name)
         if not baseID or not level or level <= 0 then return end
+        baseID = ns.GetBaseProfessionID(baseID) or baseID
         playerData.KnownProfessions[baseID] = playerData.KnownProfessions[baseID] or {}
         playerData.KnownProfessions[baseID][ns.Constants.EXPANSION.VANILLA] = {
             skillLineId = baseID,
@@ -28,14 +53,15 @@ function ns.ScanProfessions()
             if index then
                 local name, _, baseSkillLevel, _, _, _, skillLine = GetProfessionInfo(index)
                 if skillLine then
-            local baseID = skillLine
+            local baseID = ns.GetBaseProfessionID(skillLine) or skillLine
             playerData.KnownProfessions[baseID] = playerData.KnownProfessions[baseID] or {}
             
             local expansionMap = ns.Constants and ns.Constants.SKILL_LINE_IDS and ns.Constants.SKILL_LINE_IDS[baseID]
             
             if expansionMap then
                 for expKey, specificSkillID in pairs(expansionMap) do
-                    local info = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID(specificSkillID)
+                    local getProfessionInfo = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
+                    local info = getProfessionInfo and getProfessionInfo(specificSkillID)
                     
                     -- ONLY overwrite the cache if the API gives us a real, loaded number
                     if info and info.skillLevel and info.skillLevel > 0 then
@@ -59,8 +85,8 @@ function ns.ScanProfessions()
                 end
             end
             
-            -- Failsafe: If the cache is empty, save the base Vanilla skill so it doesn't error
-            if next(playerData.KnownProfessions[baseID]) == nil and baseSkillLevel > 0 then
+            -- Forever exposes the Vanilla skill level separately from modern recipe APIs.
+            if baseSkillLevel > 0 and (ns.IsForeverClient or next(playerData.KnownProfessions[baseID]) == nil) then
                  playerData.KnownProfessions[baseID][1] = {
                      skillLineId = baseID,
                      level = baseSkillLevel,
@@ -70,7 +96,9 @@ function ns.ScanProfessions()
                 end
             end
         end
-    elseif GetNumSkillLines and GetSkillLineInfo then
+    end
+
+    if GetNumSkillLines and GetSkillLineInfo then
         local nameToBaseID = {
             ["Alchemy"] = 171,
             ["Blacksmithing"] = 164,
@@ -86,7 +114,7 @@ function ns.ScanProfessions()
             ["Fishing"] = 356,
         }
 
-        for i = 1, GetNumSkillLines() do
+        for i = 1, (GetNumSkillLines() or 0) do
             local name, header, expanded, rank, numTempPoints, modifier, maxRank = GetSkillLineInfo(i)
             if not header and nameToBaseID[name] then
                 saveBaseProfession(nameToBaseID[name], rank, name)
@@ -99,6 +127,14 @@ function ns.ScanProfessions()
     end
     
     playerData.Initialized = true
+
+    local knownProfessionCount = 0
+    for _, expansions in pairs(playerData.KnownProfessions) do
+        if type(expansions) == "table" and next(expansions) then
+            knownProfessionCount = knownProfessionCount + 1
+        end
+    end
+    ns.DebugPrint("Profession scan cached " .. knownProfessionCount .. " known professions.")
 end
 
 -- Professions.lua
@@ -140,28 +176,29 @@ function ns.GetValidRecipesForCharacter(recipes, charKey)
                 end
             end
 
-            -- 3. The Filter 
-            if skillLevel ~= nil then
+            local requireLearned = profOpt and profOpt.onlyLearned or false
+
+            -- 3. The Filter
+            if skillLevel ~= nil or not requireLearned then
                 local isLearned = false
                 
                 -- Verify learned status for the active character
-                if isCurrentPlayer and recipeData.id then
-                    if C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo then
+                if isCurrentPlayer and skillLevel ~= nil and recipeData.id then
+                    if ns.LegacyKnownRecipeNames and recipeData.name and ns.LegacyKnownRecipeNames[recipeData.name] then
+                        isLearned = true
+                    elseif C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo then
                         local info = C_TradeSkillUI.GetRecipeInfo(recipeData.id)
-                        if info and info.learned then
+                        if info and info.learned == true then
                             isLearned = true
                         end
-                    elseif ns.LegacyKnownRecipeNames and recipeData.name then
-                        isLearned = ns.LegacyKnownRecipeNames[recipeData.name] == true
                     end
                 end
 
                 local isTrivial = false
-                if recipeData.gray and (skillLevel >= recipeData.gray) then
+                if skillLevel and recipeData.gray and skillLevel >= recipeData.gray then
                     isTrivial = true
                 end
 
-                local requireLearned = profOpt and profOpt.onlyLearned or false
                 local passFilter = true
                 
                 if requireLearned and isCurrentPlayer and not isLearned then
@@ -172,6 +209,7 @@ function ns.GetValidRecipesForCharacter(recipes, charKey)
                 if passFilter then
                     table.insert(validRecipes, { 
                         data = recipeData, 
+                        isKnownProf = skillLevel ~= nil,
                         isLearned = isLearned,
                         isTrivial = isTrivial,
                         skillLevel = skillLevel

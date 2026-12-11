@@ -154,3 +154,32 @@ ns.Constants = {
         },
     }
 }
+
+local interfaceVersion
+if GetBuildInfo then
+    local _, _, _, buildInterfaceVersion = GetBuildInfo()
+    interfaceVersion = tonumber(buildInterfaceVersion)
+end
+ns.IsForeverClient = interfaceVersion == 16001 or interfaceVersion == 16000
+
+function ns.GetBaseProfessionID(skillLineID)
+    if type(skillLineID) ~= "number" then
+        return nil
+    end
+
+    for _, profession in ipairs(ns.Constants.PROFESSIONS_LIST) do
+        if profession.id == skillLineID then
+            return skillLineID
+        end
+    end
+
+    for baseID, expansionSkillLines in pairs(ns.Constants.SKILL_LINE_IDS) do
+        for _, expansionSkillLineID in pairs(expansionSkillLines) do
+            if expansionSkillLineID == skillLineID then
+                return baseID
+            end
+        end
+    end
+
+    return skillLineID
+end

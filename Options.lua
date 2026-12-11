@@ -226,8 +226,9 @@ local function BuildOptionsMenu()
     instructions:SetText("Please select a category from the menu on the left to configure ThornCraft.")
 
     -- Register the main parent category with WoW
-    if Settings and Settings.RegisterCanvasLayoutCategory then
-        local category = Settings.RegisterCanvasLayoutCategory(mainPanel, "ThornCraft")
+    local category
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        category = Settings.RegisterCanvasLayoutCategory(mainPanel, "ThornCraft")
         Settings.RegisterAddOnCategory(category)
     elseif InterfaceOptions_AddCategory then
         mainPanel.name = "ThornCraft"
@@ -275,23 +276,32 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             for _, profIndex in pairs(profs) do
                 local _, _, _, _, _, _, skillLine = GetProfessionInfo(profIndex)
                 if skillLine then
-                    activeProfIDs[skillLine] = true
+                    local baseID = (ns.GetBaseProfessionID and ns.GetBaseProfessionID(skillLine)) or tonumber(skillLine)
+                    if baseID then activeProfIDs[baseID] = true end
                 end
             end
-        elseif GetNumSkillLines and GetSkillLineInfo then
+        end
+
+        if GetNumSkillLines and GetSkillLineInfo then
             local nameToBaseID = {
                 ["Alchemy"] = 171, ["Blacksmithing"] = 164, ["Enchanting"] = 333,
                 ["Engineering"] = 202, ["Leatherworking"] = 165, ["Tailoring"] = 197,
                 ["Mining"] = 186, ["Herbalism"] = 182, ["Skinning"] = 393,
                 ["Cooking"] = 185, ["First Aid"] = 129, ["Fishing"] = 356,
             }
-            for i = 1, GetNumSkillLines() do
+            for i = 1, (GetNumSkillLines() or 0) do
                 local name, header = GetSkillLineInfo(i)
                 if not header and nameToBaseID[name] then
                     activeProfIDs[nameToBaseID[name]] = true
                 end
             end
         end
+
+        local activeProfessionCount = 0
+        for _ in pairs(activeProfIDs) do
+            activeProfessionCount = activeProfessionCount + 1
+        end
+        ns.DebugPrint("Detected " .. activeProfessionCount .. " active professions for option defaults.")
 
         -- Build the profession defaults based on actual character skills
         for _, prof in ipairs(ns.Constants.PROFESSIONS_LIST) do
@@ -302,9 +312,25 @@ frame:SetScript("OnEvent", function(self, event, arg1)
                     onlyLearned = false, 
                     showAlt = false 
                 }
-            elseif ThornCraftOptions.professions[prof.id].showAlt == nil then
-                ThornCraftOptions.professions[prof.id].showAlt = false
+            else
+                local option = ThornCraftOptions.professions[prof.id]
+                if option.show == nil then
+                    option.show = activeProfIDs[prof.id] or false
+                end
+                if option.showAlt == nil then
+                    option.showAlt = false
+                end
             end
+        end
+
+        if ThornCraftOptions.professionDefaultsVersion == nil then
+            for profID in pairs(activeProfIDs) do
+                local option = ThornCraftOptions.professions[profID]
+                if option and option.show == false then
+                    option.show = true
+                end
+            end
+            ThornCraftOptions.professionDefaultsVersion = 1
         end
 
         -- NOW build the menu, using the accurate data
