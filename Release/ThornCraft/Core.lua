@@ -195,6 +195,8 @@ local eventFrame = CreateFrame("Frame")
 
 -- Tell the frame which specific events to listen for
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD") 
+eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("SKILL_LINES_CHANGED")   
 eventFrame:RegisterEvent("TRADE_SKILL_SHOW")
 eventFrame:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
@@ -208,10 +210,16 @@ end
 
 -- Define what happens when the frame "hears" an event
 eventFrame:SetScript("OnEvent", function(self, event, ...)
-    -- 1. Grab this specific character's data folder using the function from DataCache.lua!
-    local playerData = ns:InitPlayerCache()
+    local eventArg = ...
 
-    if event == "PLAYER_ENTERING_WORLD" then
+    if event == "ADDON_LOADED" then
+        if eventArg == ADDON_NAME then
+            ns.HydrateLearnedRecipes()
+        end
+    elseif event == "PLAYER_LOGIN" then
+        ns.HydrateLearnedRecipes()
+        ns.ScanProfessions()
+    elseif event == "PLAYER_ENTERING_WORLD" then
         local reagentCount = 0
         if type(ns.ReagentToRecipeMap) == "table" then
             for _ in pairs(ns.ReagentToRecipeMap) do
@@ -225,42 +233,47 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         end
         ns.DebugPrint(tooltipHookStatus)
 
-        -- We usually want the initial login scan to happen immediately
+        ns.HydrateLearnedRecipes()
         ns.ScanProfessions()
-        
-    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" or event == "CRAFT_SHOW" then
-        if GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then
-            ns.LegacyKnownRecipeNames = ns.LegacyKnownRecipeNames or {}
-            local recipeCount = 0
-            for i = 1, GetNumTradeSkills() do
-                local name = GetTradeSkillInfo(i)
-                if name and not IsSecretValue(name) then
-                    ns.LegacyKnownRecipeNames[name] = true
-                    recipeCount = recipeCount + 1
-                end
-            end
-            ns.DebugPrint("Scanned " .. recipeCount .. " legacy trade-skill recipe names.")
+
+    elseif event == "TRADE_SKILL_SHOW" then
+        ns.ScanLearnedRecipes()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, function()
+                ns.ScanLearnedRecipes()
+            end)
         end
-        -- 2. Check if THIS character's data is initialized, not the global cache
-        if playerData and playerData.Initialized then
-            
-            -- THE DEBOUNCE:
-            -- If a timer is already ticking because an event fired 0.1 seconds ago, cancel it!
-            if scanTimer then
-                scanTimer:Cancel()
-            end
-            
-            -- Start a fresh 0.5 second timer. 
-            -- If the game stops spamming events, this will finally reach 0 and run the scan.
-            if C_Timer and C_Timer.NewTimer then
-                scanTimer = C_Timer.NewTimer(0.5, function()
-                    ns.ScanProfessions()
-                    ns.DebugPrint("ThornCraft: Event spam settled. Recalculating skills.")
-                end)
-            else
+
+        if scanTimer then
+            scanTimer:Cancel()
+        end
+        if C_Timer and C_Timer.NewTimer then
+            scanTimer = C_Timer.NewTimer(0.5, function()
                 ns.ScanProfessions()
+            end)
+        else
+            ns.ScanProfessions()
+        end
+
+    elseif event == "TRADE_SKILL_LIST_UPDATE" or event == "SKILL_LINES_CHANGED" or event == "CRAFT_SHOW" then
+        if scanTimer then
+            scanTimer:Cancel()
+        end
+
+        local delay = event == "TRADE_SKILL_LIST_UPDATE" and 0.2 or 0.5
+        if C_Timer and C_Timer.NewTimer then
+            scanTimer = C_Timer.NewTimer(delay, function()
+                ns.ScanProfessions()
+                if event == "TRADE_SKILL_LIST_UPDATE" or event == "CRAFT_SHOW" then
+                    ns.ScanLearnedRecipes()
+                end
+                ns.DebugPrint("ThornCraft: Profession updates settled. Recalculating skills.")
+            end)
+        else
+            ns.ScanProfessions()
+            if event == "TRADE_SKILL_LIST_UPDATE" or event == "CRAFT_SHOW" then
+                ns.ScanLearnedRecipes()
             end
-            
         end
     end
 end)
