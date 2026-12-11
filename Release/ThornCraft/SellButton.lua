@@ -66,13 +66,16 @@ local function GetTrivialReagents()
     local itemsToSell = {}
 
     for bag = 0, NUM_BAG_SLOTS do
-        local numSlots = C_Container and C_Container.GetContainerNumSlots(bag)
-            or GetContainerNumSlots(bag)
+        local numSlots = C_Container.GetContainerNumSlots(bag)
         for slot = 1, numSlots do
-            local itemID = C_Container and C_Container.GetContainerItemID(bag, slot)
+            local itemInfo = C_Container.GetContainerItemInfo(bag, slot)
+            local itemID = itemInfo and itemInfo.itemID
             if not itemID then
-                local itemLink = GetContainerItemLink(bag, slot)
-                if itemLink then itemID = tonumber(itemLink:match("item:(%d+)")) end
+                local itemLink = (itemInfo and itemInfo.hyperlink)
+                    or (C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(bag, slot))
+                if itemLink then
+                    itemID = tonumber(itemLink:match("item:(%d+)"))
+                end
             end
             
             if itemID then
@@ -104,14 +107,7 @@ local function GetTrivialReagents()
                             end
                             
                             if itemSellPrice and itemSellPrice > 0 then
-                                local stackCount = 1
-                                if C_Container and C_Container.GetContainerItemInfo then
-                                    local stackInfo = C_Container.GetContainerItemInfo(bag, slot)
-                                    stackCount = stackInfo and stackInfo.stackCount or 1
-                                else
-                                    local _, count = GetContainerItemInfo(bag, slot)
-                                    stackCount = count or 1
-                                end
+                                local stackCount = itemInfo and itemInfo.stackCount or 1
                                 
                                 table.insert(itemsToSell, {
                                     bag = bag,
@@ -149,11 +145,7 @@ sellButton:SetScript("OnClick", function()
     -- Process the list
     for _, item in ipairs(trivialItems) do
         -- Physically click the item in the bag to sell it
-        if C_Container and C_Container.UseContainerItem then
-            C_Container.UseContainerItem(item.bag, item.slot)
-        else
-            UseContainerItem(item.bag, item.slot)
-        end
+        C_Container.UseContainerItem(item.bag, item.slot)
         
         totalEarned = totalEarned + (item.price * item.count)
         itemsSold = itemsSold + 1
